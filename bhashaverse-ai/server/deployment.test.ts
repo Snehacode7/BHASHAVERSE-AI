@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createCorsMiddleware, parseAllowedOrigins } from './cors.ts';
+import { checkSupabaseConnection, isSupabaseConfigured } from './supabase.ts';
 import { buildApiUrl, normalizeApiBaseUrl } from '../src/lib/apiBase.ts';
 
 function createMockReq(opts: {
@@ -180,4 +182,117 @@ test('normalizeApiBaseUrl and buildApiUrl handle local dev and Render production
     buildApiUrl('https://already-absolute.example.com/x', 'https://bhashaverse-api.onrender.com'),
     'https://already-absolute.example.com/x',
   );
+});
+
+async function withTempSupabaseEnv(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<void>,
+) {
+  const keys = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY'] as const;
+  const saved: Record<string, string | undefined> = {};
+  for (const k of keys) {
+    saved[k] = process.env[k];
+    if (vars[k] === undefined) {
+      delete process.env[k];
+    } else {
+      process.env[k] = vars[k];
+    }
+  }
+  try {
+    await fn();
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) {
+        delete process.env[k];
+      } else {
+        process.env[k] = saved[k];
+      }
+    }
+  }
+}
+
+test('checkSupabaseConnection succeeds with only backend SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY set', async () => {
+  await withTempSupabaseEnv(
+    {
+      SUPABASE_URL: 'https://example-project.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_test_placeholder',
+      VITE_SUPABASE_URL: undefined,
+      VITE_SUPABASE_ANON_KEY: undefined,
+    },
+    async () => {
+      assert.equal(isSupabaseConfigured(), true);
+      let queriedSchema = '';
+      let queriedTable = '';
+      const fakeClient = {
+        schema(s: string) {
+          queriedSchema = s;
+          return {
+            from(t: string) {
+              queriedTable = t;
+              return {
+                select() {
+                  return {
+                    async limit() {
+                      return { data: [{ code: 'en' }], count: 15, error: null };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      } as unknown as SupabaseClient;
+
+      const result = await checkSupabaseConnection(fakeClient);
+      assert.equal(result.status, 'Supabase connected');
+      assert.equal(queriedSchema, 'public');
+      assert.equal(queriedTable, 'languages');
+      assert.equal(result.tableChecked, 'public.languages');
+      assert.equal(result.rowCount, 15);
+      assert.equal(result.diagnostics.anonKeyFormat, 'missing');
+      assert.equal(result.diagnostics.clientUrlMatchesServerUrl, 'not_comparable');
+    },
+  );
+});
+
+test('checkSupabaseConnection reports Configuration incomplete when server variables are missing even if VITE vars are set', async () => {
+  for (const missingCase of [
+    {
+      label: 'missing SUPABASE_URL',
+      env: {
+        SUPABASE_URL: undefined,
+        SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_test_placeholder',
+        VITE_SUPABASE_URL: 'https://example-project.supabase.co',
+        VITE_SUPABASE_ANON_KEY: 'sb_publishable_test_placeholder',
+      },
+      expectedMention: 'SUPABASE_URL',
+    },
+    {
+      label: 'missing SUPABASE_SERVICE_ROLE_KEY',
+      env: {
+        SUPABASE_URL: 'https://example-project.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: undefined,
+        VITE_SUPABASE_URL: 'https://example-project.supabase.co',
+        VITE_SUPABASE_ANON_KEY: 'sb_publishable_test_placeholder',
+      },
+      expectedMention: 'SUPABASE_SERVICE_ROLE_KEY',
+    },
+  ]) {
+    await withTempSupabaseEnv(missingCase.env, async () => {
+      assert.equal(isSupabaseConfigured(), false, missingCase.label);
+      let queryCalled = false;
+      const fakeClient = {
+        schema() {
+          queryCalled = true;
+          throw new Error('Should not query when server env vars are missing');
+        },
+      } as unknown as SupabaseClient;
+
+      const result = await checkSupabaseConnection(fakeClient);
+      assert.equal(result.status, 'Configuration incomplete', missingCase.label);
+      assert.equal(queryCalled, false, missingCase.label);
+      assert.equal(result.tableChecked, null, missingCase.label);
+      assert.match(result.note, new RegExp(missingCase.expectedMention), missingCase.label);
+    });
+  }
 });
