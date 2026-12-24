@@ -189,6 +189,15 @@ app.get('/api/health', async (_req, res) => {
       httpStatus: supabaseCheck.errorDetails?.httpStatus ?? null,
       errorHint: supabaseCheck.errorDetails?.hint ?? null,
     },
+    backendEnvConfigured: {
+      SUPABASE_URL: envFlags.serverUrlSet,
+      SUPABASE_SERVICE_ROLE_KEY: envFlags.serviceRoleKeySet,
+      GEMINI_API_KEY: geminiConfigured,
+    },
+    frontendEnvConfigured: {
+      VITE_SUPABASE_URL: envFlags.clientUrlSet,
+      VITE_SUPABASE_ANON_KEY: envFlags.clientAnonKeySet,
+    },
     envConfigured: {
       SUPABASE_URL: envFlags.serverUrlSet,
       SUPABASE_SERVICE_ROLE_KEY: envFlags.serviceRoleKeySet,
