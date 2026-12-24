@@ -141,7 +141,9 @@ export function getSupabaseDiagnosticsMeta() {
   };
 }
 
-export async function checkSupabaseConnection(): Promise<{
+export async function checkSupabaseConnection(
+  clientOverride?: SupabaseClient | null,
+): Promise<{
   status: 'Supabase connected' | 'Supabase connection failed' | 'Configuration incomplete';
   tableChecked: string | null;
   rowCount: number | null;
@@ -161,17 +163,21 @@ export async function checkSupabaseConnection(): Promise<{
   const flags = getSupabaseEnvFlags();
   const diagnostics = getSupabaseDiagnosticsMeta();
 
-  if (!flags.serverUrlSet || !flags.serviceRoleKeySet || !flags.clientUrlSet || !flags.clientAnonKeySet) {
+  const missingBackendVars: string[] = [];
+  if (!flags.serverUrlSet) missingBackendVars.push('SUPABASE_URL');
+  if (!flags.serviceRoleKeySet) missingBackendVars.push('SUPABASE_SERVICE_ROLE_KEY');
+
+  if (missingBackendVars.length > 0) {
     return {
       status: 'Configuration incomplete',
       tableChecked: null,
       rowCount: null,
-      note: 'One or more required Supabase environment variables are missing.',
+      note: `Missing required backend Supabase environment variable(s): ${missingBackendVars.join(', ')}.`,
       diagnostics,
     };
   }
 
-  const supabase = getSupabaseAdmin();
+  const supabase = clientOverride !== undefined ? clientOverride : getSupabaseAdmin();
   if (!supabase) {
     return {
       status: 'Configuration incomplete',
