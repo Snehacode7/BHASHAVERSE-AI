@@ -1,0 +1,6 @@
+{
+  "name": "BHASHAVERSE AI",
+  "description": "Multilingual AI-powered learning universe with interactive 3D visualizations, Bhasha Bot mentor, MindTrace diagnostics, and textbook intelligence.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
